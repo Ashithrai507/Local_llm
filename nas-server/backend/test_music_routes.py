@@ -27,6 +27,23 @@ def seeded_storage(tmp_path, monkeypatch):
     return tmp_path
 
 
+@pytest.fixture
+def flac_seeded_storage(tmp_path, monkeypatch):
+    folder = tmp_path / "Deep Cut"
+    folder.mkdir()
+    (folder / "track.flac").write_bytes(b"fake-flac-bytes")
+    (folder / "metadata.json").write_text(json.dumps({
+        "title": "Deep Cut",
+        "artist": "Bass Funk",
+        "album": "Analog",
+        "year": 2022,
+        "genres": ["Funk"],
+        "duration": 4,
+    }))
+    monkeypatch.setattr(music_routes, "STORAGE_PATH", tmp_path)
+    return tmp_path
+
+
 def test_list_songs_endpoint(seeded_storage):
     response = client.get("/music")
 
@@ -55,6 +72,15 @@ def test_stream_song_endpoint(seeded_storage):
 
     assert response.status_code == 200
     assert response.content == b"fake-audio-bytes"
+
+
+def test_stream_flac_song_media_type_and_headers(flac_seeded_storage):
+    response = client.get("/music/deep-cut-bass-funk/stream")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "audio/flac"
+    assert response.headers["accept-ranges"] == "bytes"
+    assert response.headers["cache-control"] == "no-cache"
 
 
 def test_cover_song_endpoint(seeded_storage):

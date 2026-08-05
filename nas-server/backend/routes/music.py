@@ -37,7 +37,24 @@ def stream_song(song_id: str):
     if not audio_path or not os.path.exists(audio_path):
         raise HTTPException(status_code=404, detail="Audio file not found")
 
-    return FileResponse(path=audio_path, media_type="audio/mpeg", filename=os.path.basename(audio_path))
+    ext = Path(audio_path).suffix.lower()
+    media_type_map = {
+        ".mp3": "audio/mpeg",
+        ".m4a": "audio/mp4",
+        ".wav": "audio/wav",
+        ".flac": "audio/flac",
+        ".ogg": "audio/ogg",
+    }
+    media_type = media_type_map.get(ext, "application/octet-stream")
+
+    response = FileResponse(
+        path=audio_path,
+        media_type=media_type,
+        filename=os.path.basename(audio_path),
+    )
+    response.headers["Accept-Ranges"] = "bytes"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
 
 
 @router.get("/{song_id}/cover")
