@@ -18,6 +18,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError
 from backend.jwt_handler import verify_token
 from backend.routes.movies import router as movies_router
+from backend.routes.music import router as music_router
 
 
 class FolderCreate(BaseModel):
@@ -45,6 +46,7 @@ app.add_middleware(
 )
 security = HTTPBearer()
 app.include_router(movies_router)
+app.include_router(music_router)
 
 # Use an absolute path based on this file's location, so storage always
 # lands in the same place regardless of where uvicorn is launched from.
