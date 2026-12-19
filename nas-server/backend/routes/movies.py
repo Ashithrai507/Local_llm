@@ -1,11 +1,14 @@
 import os
 import subprocess
+import time
 from pathlib import Path
+from shlex import quote as shlex_quote
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 
+from backend.auth import get_current_user, get_current_user_media
 from backend.services.movie_service import build_movie_catalog, get_movie_by_id, serialize_movie
 
 router = APIRouter(prefix="/movies", tags=["movies"])
@@ -15,6 +18,14 @@ STORAGE_PATH = BASE_DIR / "storage" / "movies"
 STORAGE_PATH.mkdir(parents=True, exist_ok=True)
 TRANSCODED_PATH = STORAGE_PATH.parent / ".transcoded_movies"
 TRANSCODED_PATH.mkdir(parents=True, exist_ok=True)
+
+
+def _transcode_in_progress(temp_path: Path) -> bool:
+    if not temp_path.exists():
+        return False
+    # ffmpeg writes steadily; a recent mtime means an active transcode.
+    import time
+    return (time.time() - temp_path.stat().st_mtime) < 120
 
 
 def prepare_video_path(movie_id: str, video_path: str) -> str:
@@ -27,45 +38,42 @@ def prepare_video_path(movie_id: str, video_path: str) -> str:
         return str(cached_path)
 
     temp_path = cached_path.with_suffix(".tmp.mp4")
-    temp_path.unlink(missing_ok=True)
+    if _transcode_in_progress(temp_path):
+        raise HTTPException(status_code=503, detail="Movie is being prepared for playback. Please try again in a moment.")
 
-    command = [
-        "ffmpeg",
-        "-y",
-        "-i",
-        str(source_path),
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "23",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "128k",
-        "-movflags",
-        "+faststart",
-        str(temp_path),
-    ]
+    # Clean stale incomplete temp before starting a fresh transcode.
+    if temp_path.exists():
+        temp_path.unlink(missing_ok=True)
+
+    command = (
+        f"ffmpeg -y -i {shlex_quote(str(source_path))} "
+        f"-c:v libx264 -preset veryfast -crf 23 -c:a aac -b:a 128k -movflags +faststart "
+        f"{shlex_quote(str(temp_path))} && mv {shlex_quote(str(temp_path))} {shlex_quote(str(cached_path))} "
+        f"|| rm -f {shlex_quote(str(temp_path))}"
+    )
 
     try:
-        subprocess.run(command, check=True, capture_output=True, text=True)
-        temp_path.replace(cached_path)
-    except (OSError, subprocess.CalledProcessError) as exc:
+        subprocess.Popen(command, shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as exc:
         temp_path.unlink(missing_ok=True)
         raise HTTPException(status_code=500, detail="Unable to prepare movie for playback") from exc
 
-    return str(cached_path)
+    raise HTTPException(status_code=503, detail="Movie is being prepared for playback. Please try again in a moment.")
 
 
 @router.get("")
-def list_movies(query: Optional[str] = Query(default=None)):
+def list_movies(
+    query: Optional[str] = Query(default=None),
+    current_user: str = Depends(get_current_user),
+):
     return build_movie_catalog(STORAGE_PATH, query=query)
 
 
 @router.get("/{movie_id}")
-def get_movie(movie_id: str):
+def get_movie(
+    movie_id: str,
+    current_user: str = Depends(get_current_user),
+):
     movie = get_movie_by_id(STORAGE_PATH, movie_id)
     if not movie:
         raise HTTPException(status_code=404, detail="Movie not found")
@@ -73,7 +81,11 @@ def get_movie(movie_id: str):
 
 
 @router.get("/{movie_id}/stream")
-def stream_movie(movie_id: str, request: Request):
+def stream_movie(
+    movie_id: str,
+    request: Request,
+    current_user: str = Depends(get_current_user_media),
+):
     movie = get_movie_by_id(STORAGE_PATH, movie_id)
     if not movie:
         raise HTTPException(status_code=404, detail="Movie not found")
@@ -105,7 +117,10 @@ def stream_movie(movie_id: str, request: Request):
 
 
 @router.get("/{movie_id}/poster")
-def get_poster(movie_id: str):
+def get_poster(
+    movie_id: str,
+    current_user: str = Depends(get_current_user_media),
+):
     movie = get_movie_by_id(STORAGE_PATH, movie_id)
     if not movie:
         raise HTTPException(status_code=404, detail="Movie not found")
@@ -118,7 +133,10 @@ def get_poster(movie_id: str):
 
 
 @router.get("/{movie_id}/backdrop")
-def get_backdrop(movie_id: str):
+def get_backdrop(
+    movie_id: str,
+    current_user: str = Depends(get_current_user_media),
+):
     movie = get_movie_by_id(STORAGE_PATH, movie_id)
     if not movie:
         raise HTTPException(status_code=404, detail="Movie not found")

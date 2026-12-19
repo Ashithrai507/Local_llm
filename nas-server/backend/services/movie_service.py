@@ -21,17 +21,29 @@ def discover_movies(storage_path: Path) -> List[Dict[str, Any]]:
         return []
 
     movies: List[Dict[str, Any]] = []
+    allowed_exts = {".mp4", ".m4v", ".mov", ".mkv", ".webm"}
 
     for entry in sorted(storage_path.iterdir()):
         if not entry.is_dir():
             continue
 
         movie_file = None
-        for candidate in ["movie.mp4", "movie.mov", "movie.mkv", "movie.webm"]:
+        for candidate in ["movie.mp4", "movie.m4v", "movie.mov", "movie.mkv", "movie.webm"]:
             candidate_path = entry / candidate
             if candidate_path.exists():
                 movie_file = candidate_path
                 break
+
+        if movie_file is None:
+            video_candidates = sorted(
+                [
+                    path for path in entry.iterdir()
+                    if path.is_file() and path.suffix.lower() in allowed_exts
+                ],
+                key=lambda path: path.name.lower(),
+            )
+            if video_candidates:
+                movie_file = video_candidates[0]
 
         if movie_file is None:
             continue
